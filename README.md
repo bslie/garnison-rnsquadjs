@@ -60,7 +60,9 @@ Slot configs are read from `$RNSQUADJS_SLOTS_DIR/<slot>/rnsquadjs.json`
 Relative `logDir` and `adminsFile` are resolved against the slot directory.
 Unknown keys are rejected. A slot with an error (bad JSON, schema, unresolved
 variable, `server_id` or `id` shared with another slot) is reported by slot and
-JSON path and not started; the other slots start normally.
+JSON path and not started; the other slots start normally. A failing event
+listener of one server is logged with its `server_id` and does not stop the
+other listeners or servers.
 
 Each server writes to its own database: set a different `db`/`database` per
 server and its stats, ratings and smart-balance data go to that database.

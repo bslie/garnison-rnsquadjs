@@ -6,6 +6,9 @@ import { initEvents } from './events';
 import { initMaps } from './maps';
 import { initState } from './state';
 
+const describeError = (error: unknown): string =>
+  error instanceof Error ? (error.stack ?? error.message) : String(error);
+
 export const initSquadJS = async ({
   id,
   serverId,
@@ -18,11 +21,15 @@ export const initSquadJS = async ({
 }: TSquadJS) => {
   const { rconEmitter, execute } = rcon;
   const { logsEmitter, getAdmins } = logs;
+  const logger = initLogger(id, true);
   const { localEmitter, coreEmitter } = initEvents({
     rconEmitter,
     logsEmitter,
+    onListenerError: (event, error) =>
+      logger.error(
+        `Listener of ${String(event)} failed on server ${serverId}: ${describeError(error)}`,
+      ),
   });
-  const logger = initLogger(id, true);
   const maps = await initMaps(mapsName, logger);
 
   serversState[id] = {

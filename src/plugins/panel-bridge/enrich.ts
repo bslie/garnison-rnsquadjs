@@ -112,7 +112,8 @@ const EMPTY_PLAYER: PlayerInfo = {
   controller: null,
 };
 
-function fromState(player: TPlayer): PlayerInfo {
+/** The player as the bridge describes them; `null` where the server has no value. */
+export function fromState(player: TPlayer): PlayerInfo {
   return {
     name: player.name || null,
     steam_id: cleanId(player.steamID),
@@ -314,7 +315,8 @@ function logTime(time: string | Date, fallback: Date): Date {
   return Number.isNaN(parsed) ? fallback : new Date(parsed);
 }
 
-function eventCtx(
+/** Context of an event about `subject`, with the current match and catch-up flag. */
+export function eventCtx(
   env: EnrichEnv,
   subject: PlayerInfo | null,
   rest: Partial<EventCtx> = {},
@@ -333,7 +335,8 @@ function eventCtx(
   };
 }
 
-function pending<T extends EventType>(
+/** Builds one journal event; the caller supplies the time and the context. */
+export function pending<T extends EventType>(
   type: T,
   data: DataOf<T>,
   at: Date,

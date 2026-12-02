@@ -1,11 +1,51 @@
+import { EventEmitter } from 'node:events';
 import { LogsReader, TLogReaderOptions } from 'squad-logs';
 import { TConfig, TLogs, TRcon } from '../types';
 import { SquadRcon as Rcon } from './squad-rcon';
 
 const RCON_CONNECT_TIMEOUT = 120000;
+const BRIDGE_PLUGIN = 'panelBridge';
+
+/** Whether the slot enables the panel bridge, which then reads the log itself. */
+export const bridgeOwnsLogs = (config: Pick<TConfig, 'plugins'>): boolean =>
+  config.plugins.some(({ name, enabled }) => name === BRIDGE_PLUGIN && enabled);
+
+/**
+ * Log access for a server. Normally `squad-logs` tails the file and emits its
+ * events. When the bridge owns log reading, no tail is started: `logsEmitter`
+ * is a plain emitter the bridge feeds with live events, and only the admins
+ * file is read through `squad-logs`.
+ */
+export const initLogs = async (config: TConfig): Promise<TLogs> => {
+  const { id, logFilePath, adminsFilePath } = config;
+  const logsReader = new LogsReader({
+    id,
+    filePath: logFilePath,
+    adminsFilePath,
+    readType: 'local',
+    autoReconnect: true,
+  } satisfies TLogReaderOptions);
+
+  if (bridgeOwnsLogs(config)) {
+    const logsEmitter = new EventEmitter();
+    logsEmitter.setMaxListeners(logsReader.getMaxListeners());
+    return {
+      logsEmitter,
+      getAdmins: logsReader.getAdminsFile.bind(logsReader),
+      close: async () => undefined,
+    };
+  }
+
+  await logsReader.init();
+  return {
+    logsEmitter: logsReader,
+    getAdmins: logsReader.getAdminsFile.bind(logsReader),
+    close: logsReader.close.bind(logsReader),
+  };
+};
 
 export const initServer = async (config: TConfig) => {
-  const { id, host, port, password, logFilePath, adminsFilePath } = config;
+  const { id, host, port, password } = config;
 
   const rcon = new Rcon({
     id,
@@ -13,16 +53,6 @@ export const initServer = async (config: TConfig) => {
     port,
     password,
   });
-
-  const logsReaderConfig: TLogReaderOptions = {
-    id,
-    filePath: logFilePath,
-    adminsFilePath,
-    readType: 'local',
-    autoReconnect: true,
-  };
-
-  const logsReader = new LogsReader(logsReaderConfig);
 
   return Promise.all([
     new Promise<TRcon>(async (res, rej) => {
@@ -54,17 +84,6 @@ export const initServer = async (config: TConfig) => {
         rej(error);
       }
     }),
-    new Promise<TLogs>(async (res, rej) => {
-      try {
-        await logsReader.init();
-        res({
-          logsEmitter: logsReader,
-          getAdmins: logsReader.getAdminsFile.bind(logsReader),
-          close: logsReader.close.bind(logsReader),
-        });
-      } catch (error) {
-        rej(error);
-      }
-    }),
+    initLogs(config),
   ]);
 };

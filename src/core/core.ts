@@ -8,6 +8,9 @@ import { initState } from './state';
 
 export const initSquadJS = async ({
   id,
+  serverId,
+  slot,
+  logDir,
   mapsName,
   plugins,
   rcon,
@@ -24,6 +27,9 @@ export const initSquadJS = async ({
 
   serversState[id] = {
     id,
+    serverId,
+    slot,
+    logDir,
     rcon,
     logs,
     listener: localEmitter,

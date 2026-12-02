@@ -5,7 +5,7 @@ import { SquadRcon as Rcon } from './squad-rcon';
 const RCON_CONNECT_TIMEOUT = 120000;
 
 export const initServer = async (config: TConfig) => {
-  const { id, host, port, password, ftp, logFilePath, adminsFilePath } = config;
+  const { id, host, port, password, logFilePath, adminsFilePath } = config;
 
   const rcon = new Rcon({
     id,
@@ -14,26 +14,15 @@ export const initServer = async (config: TConfig) => {
     password,
   });
 
-  const logsReaderConfig = ftp
-    ? {
-        id,
-        host,
-        adminsFilePath,
-        autoReconnect: true,
-        filePath: logFilePath,
-        username: ftp.username,
-        password: ftp.password,
-        readType: 'remote',
-      }
-    : {
-        id,
-        filePath: logFilePath,
-        adminsFilePath,
-        readType: 'local',
-        autoReconnect: true,
-      };
+  const logsReaderConfig: TLogReaderOptions = {
+    id,
+    filePath: logFilePath,
+    adminsFilePath,
+    readType: 'local',
+    autoReconnect: true,
+  };
 
-  const logsReader = new LogsReader(logsReaderConfig as TLogReaderOptions);
+  const logsReader = new LogsReader(logsReaderConfig);
 
   return Promise.all([
     new Promise<TRcon>(async (res, rej) => {

@@ -18,12 +18,17 @@ const initial = async () => {
           rcon,
           logs,
           id: config.id,
+          serverId: config.serverId,
+          slot: config.slot,
+          logDir: config.logDir,
           mapsName: config.mapsName,
           plugins: config.plugins,
           database: config.database,
         });
 
-        await connectToDatabase(config.db, config.database, config.id);
+        if (config.db) {
+          await connectToDatabase(config.db, config.database, config.id);
+        }
 
         console.log(
           chalk.yellow('[SquadJS]'),

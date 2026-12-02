@@ -6,24 +6,27 @@ import { getServersState } from './serversState';
 
 export type TConfig = {
   id: number;
+  serverId: string;
+  slot: string;
   host: string;
   password: string;
   port: number;
-  db: string;
-  database: string;
+  db?: string;
+  database?: string;
   mapsName: string;
+  mapsRegExp?: string;
   plugins: TPlugin[];
   adminsFilePath: string;
+  logDir: string;
   logFilePath: string;
-  ftp?: {
-    username: string;
-    password: string;
-  };
 };
 
 export type TServersState = {
   [key in number]: {
     id: number;
+    serverId: string;
+    slot: string;
+    logDir: string;
     rcon: TRcon;
     logs: TLogs;
     logger: TLogger;
@@ -128,11 +131,14 @@ export type TSquad = {
 
 export type TSquadJS = {
   id: number;
+  serverId: string;
+  slot: string;
+  logDir: string;
   mapsName: string;
   plugins: TPlugin[];
   rcon: TRcon;
   logs: TLogs;
-  database: string;
+  database?: string;
 };
 
 export type TPlayerTeamChanged = {

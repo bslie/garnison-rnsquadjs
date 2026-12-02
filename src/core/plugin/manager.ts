@@ -16,9 +16,17 @@ interface LoadedInstance {
 export class PluginManager {
   private loaded: LoadedInstance[] = [];
 
+  /**
+   * @param wrapState Optional per-plugin view of the state, applied to every
+   * plugin's `ctx.state`. Defaults to the shared state.
+   */
   constructor(
     private readonly state: TState,
     private readonly logger: TLogger,
+    private readonly wrapState: (
+      state: TState,
+      pluginName: string,
+    ) => TState = (state) => state,
   ) {}
 
   async init(registry: RegisteredPlugin[]): Promise<void> {
@@ -37,7 +45,7 @@ export class PluginManager {
 
         const disposables: Array<() => void> = [];
         const ctx: PluginContext = {
-          state: this.state,
+          state: this.wrapState(this.state, name),
           options,
           logger: this.logger,
           registerDisposable: (d) =>

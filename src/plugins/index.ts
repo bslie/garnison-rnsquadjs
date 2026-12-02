@@ -1,3 +1,4 @@
+import { ExecuteSink, wrapStateForPlugin } from '../core/execute-hook';
 import {
   adaptLegacyPlugin,
   PluginManager,
@@ -11,9 +12,14 @@ const pluginManagers = new Map<number, PluginManager>();
 export const getPluginManager = (id: number): PluginManager | undefined =>
   pluginManagers.get(id);
 
-export const initPlugins = async (id: number): Promise<PluginManager> => {
+export const initPlugins = async (
+  id: number,
+  onPluginExecute: ExecuteSink = () => undefined,
+): Promise<PluginManager> => {
   const state = getServersState(id);
-  const manager = new PluginManager(state, state.logger);
+  const manager = new PluginManager(state, state.logger, (view, plugin) =>
+    wrapStateForPlugin(view, plugin, onPluginExecute),
+  );
 
   const legacy: RegisteredPlugin[] = legacyManifest.map(({ name, plugin }) => {
     const cfg = state.plugins.find((p) => p.name === name);

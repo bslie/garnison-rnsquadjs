@@ -16,6 +16,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "new:plugin": "ts-node scripts/new-plugin.ts",
+    "schema": "vite-node scripts/schema.ts",
     "prepare": "husky install"
   },
   "dependencies": {
@@ -47,6 +48,7 @@
     "ts-node": "^10.9.1",
     "tslib": "^2.6.2",
     "typescript": "^5.2.2",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "zod-to-json-schema": "^3.24.6"
   }
 }

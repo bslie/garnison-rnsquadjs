@@ -279,6 +279,7 @@ export class Journal {
   private seq = 0;
   private ackedCursor: Cursor | null = null;
   private durable: Cursor | null = null;
+  private readonly flushListeners = new Set<() => void>();
   private logPos: LogPos | null = null;
   private timer: NodeJS.Timeout | null = null;
 
@@ -444,6 +445,15 @@ export class Journal {
         ? { run: this.run, seq: this.seq }
         : null;
     this.options.onFlushed?.();
+    for (const listener of [...this.flushListeners]) listener();
+  }
+
+  /** Calls `listener` after every flush; returns a function that removes it. */
+  onFlushed(listener: () => void): () => void {
+    this.flushListeners.add(listener);
+    return () => {
+      this.flushListeners.delete(listener);
+    };
   }
 
   /**

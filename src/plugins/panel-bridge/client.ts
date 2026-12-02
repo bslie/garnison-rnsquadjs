@@ -188,6 +188,7 @@ export class BridgeClient {
   private pumping = false;
   private rerun = false;
   private windowWaiter: (() => void) | null = null;
+  private readonly unsubscribeFlushed: () => void;
 
   constructor(private readonly options: BridgeClientOptions) {
     this.backoffInitialMs =
@@ -195,6 +196,9 @@ export class BridgeClient {
     this.backoffMaxMs = options.backoff?.maxMs ?? DEFAULT_BACKOFF_MAX_MS;
     this.livenessMs = options.livenessMs ?? PONG_TIMEOUT_SECS * 1000;
     this.version = options.version ?? packageVersion();
+    this.unsubscribeFlushed = options.journal.onFlushed(() =>
+      this.notifyFlushed(),
+    );
   }
 
   get state(): BridgeClientState {
@@ -209,6 +213,7 @@ export class BridgeClient {
   /** Closes the connection for good. */
   stop(): void {
     this.current = 'stopped';
+    this.unsubscribeFlushed();
     this.session += 1;
     this.openWindow();
     this.clearTimers();

@@ -159,6 +159,21 @@ describe('Journal', () => {
     expect(onFlushed).toHaveBeenCalledTimes(2);
   });
 
+  it('notifies subscribers after a flush until they unsubscribe', () => {
+    const journal = open({ flushIntervalMs: 3_600_000 });
+    journal.startRun(1);
+    const listener = vi.fn();
+    const unsubscribe = journal.onFlushed(listener);
+
+    journal.append(started(), null);
+    journal.flush();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    journal.flush();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('syncs the journal before renaming resume.json into place', () => {
     const order: string[] = [];
     const fdatasync = fs.fdatasyncSync;

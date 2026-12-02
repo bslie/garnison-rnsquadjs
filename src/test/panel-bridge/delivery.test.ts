@@ -144,26 +144,24 @@ describe('batch delivery', () => {
     fill(1, 3);
     append();
     append();
-    const client = connect();
+    connect();
 
     await panel.waitFor(() => stored().length === 3);
     await sleep(100);
     expect(stored()).toHaveLength(3);
 
     journal.flush();
-    client.notifyFlushed();
     await panel.waitFor(() => stored().length === 5);
     expect(stored().map((event) => event.seq)).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('sends events flushed while connected', async () => {
     fill(1, 2);
-    const client = connect();
+    connect();
     await panel.waitFor(() => journal.acked?.seq === 2);
 
     append();
     journal.flush();
-    client.notifyFlushed();
 
     await panel.waitFor(() => journal.acked?.seq === 3);
     expect(stored()).toHaveLength(3);
@@ -251,7 +249,6 @@ describe('resending', () => {
 
     await panel.waitFor(() => journal.localRun === 3, 5000);
     journal.flush();
-    client.notifyFlushed();
 
     await panel.waitFor(() => stored().length > 0, 5000);
     expect(stored()).toHaveLength(1);

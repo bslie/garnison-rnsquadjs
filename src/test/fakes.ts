@@ -1,6 +1,7 @@
 import EventEmitter from 'events';
+import { TServerInfo } from 'squad-rcon';
 import { initLogger } from '../logger';
-import { TAdmin, TMaps, TPlayer, TSquad, TState } from '../types';
+import { TAdmin, TMaps, TPlayer, TPlugin, TSquad, TState } from '../types';
 
 export const createRecordingExecute = () => {
   const commands: string[] = [];
@@ -36,6 +37,13 @@ export const makeSquad = (overrides: Partial<TSquad> = {}): TSquad => ({
 
 export interface FakeStateOptions {
   id?: number;
+  serverId?: string;
+  slot?: string;
+  logDir?: string;
+  plugins?: TPlugin[];
+  serverInfo?: TServerInfo;
+  /** Replaces the recording `execute`; the commands are still recorded. */
+  respond?: (command: string) => Promise<string> | string;
   players?: TPlayer[];
   squads?: TSquad[];
   admins?: TAdmin;
@@ -59,11 +67,18 @@ export const createFakeState = (
   listener.setMaxListeners(200);
   coreListener.setMaxListeners(200);
 
-  const { commands, execute } = createRecordingExecute();
+  const { commands, execute: record } = createRecordingExecute();
+  const execute = (command: string): Promise<string> =>
+    opts.respond
+      ? (record(command), Promise.resolve(opts.respond(command)))
+      : record(command);
   const logger = initLogger(opts.id ?? 1, false);
 
   const state = {
     id: opts.id ?? 1,
+    serverId: opts.serverId,
+    slot: opts.slot,
+    logDir: opts.logDir,
     rcon: {
       execute,
       rconEmitter: new EventEmitter(),
@@ -79,12 +94,13 @@ export const createFakeState = (
     coreListener,
     listener,
     maps: opts.maps ?? {},
-    plugins: [],
+    plugins: opts.plugins ?? [],
     players: opts.players ?? [],
     squads: opts.squads ?? [],
     admins: opts.admins,
     currentMap: opts.currentMap,
     nextMap: opts.nextMap,
+    serverInfo: opts.serverInfo,
   } as unknown as TState;
 
   return { state, listener, commands, execute };

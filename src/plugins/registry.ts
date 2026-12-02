@@ -16,6 +16,7 @@ import knifeBroadcast from './knife-broadcast';
 import levelSync from './koth-lvl-sync';
 import { officialKothDb } from './officialKothDb';
 import openPoints from './open-points';
+import panelBridge from './panel-bridge';
 import randomizerMaps from './randomizer-maps';
 import rnsStats from './rns-stats';
 import { rnsLogs } from './rnsLogs';
@@ -40,6 +41,7 @@ export const legacyManifest: LegacyManifestEntry[] = [
 ];
 
 export const nativeManifest: SquadPlugin[] = [
+  panelBridge,
   broadcast,
   knifeBroadcast,
   killerNotify,

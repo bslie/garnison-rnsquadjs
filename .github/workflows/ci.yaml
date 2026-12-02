@@ -21,7 +21,7 @@ jobs:
           cache: yarn
 
       - name: Install dependencies
-        run: yarn install
+        run: yarn install --frozen-lockfile
         env:
           HUSKY: 0
 
@@ -33,6 +33,12 @@ jobs:
 
       - name: Format check (prettier)
         run: yarn prettier src/ --check --ignore-unknown
+
+      - name: Export the config JSON schema
+        run: yarn -s schema > /dev/null
+
+      - name: Build
+        run: yarn build
 
   test:
     name: Unit & integration tests
@@ -48,7 +54,7 @@ jobs:
           cache: yarn
 
       - name: Install dependencies
-        run: yarn install
+        run: yarn install --frozen-lockfile
         env:
           HUSKY: 0
 

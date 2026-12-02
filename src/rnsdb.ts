@@ -399,22 +399,6 @@ function expDeltaForGame(field: string): number {
   return 0;
 }
 
-export async function writeLastModUpdateDate(
-  serverId: number,
-  modID: string,
-  date: Date,
-) {
-  const h = handle(serverId);
-  if (!h) return;
-  try {
-    await h.serverInfo.updateOne(
-      { _id: modID },
-      { $set: { lastUpdate: date.toString() } },
-      { upsert: true },
-    );
-  } catch {}
-}
-
 export async function getSteamIDByEOSID(
   serverId: number,
   eosID: string,
@@ -429,17 +413,6 @@ export async function getSteamIDByEOSID(
     { projection: { _id: 1 } },
   );
   return doc?._id ?? null;
-}
-
-export async function getModLastUpdateDate(serverId: number, modID: string) {
-  const h = handle(serverId);
-  if (!h) return;
-  try {
-    const modInfo = await h.serverInfo.findOne({ _id: modID });
-    return modInfo?.lastUpdate;
-  } catch {
-    return undefined;
-  }
 }
 
 export async function createUserIfNullableOrUpdateName(
@@ -1297,8 +1270,8 @@ async function updateCollectionTemp(
   }
 }
 
-function getLastMondayReset(): number {
-  const now = new Date();
+/** Start (ms) of the weekly period `now` falls in: Monday 06:00 in the process time zone. */
+export function getLastMondayReset(now = new Date()): number {
   const day = now.getDay();
   const hour = now.getHours();
 
@@ -1313,9 +1286,16 @@ function getLastMondayReset(): number {
   return lastReset.getTime();
 }
 
-export async function creatingTimeStamp(serverId: number) {
+/**
+ * Clears the weekly statistics when a new week has started since the last
+ * clearing. Returns the start of the week it cleared, `null` when nothing
+ * was due.
+ */
+export async function creatingTimeStamp(
+  serverId: number,
+): Promise<number | null> {
   const h = handle(serverId);
-  if (!h) return;
+  if (!h) return null;
   const collectionMain = h.main;
   const collectionTemp = h.temp;
 
@@ -1324,17 +1304,91 @@ export async function creatingTimeStamp(serverId: number) {
   const lastResetTime = (timeTemp as { date?: number } | null)?.date ?? 0;
   const expectedReset = getLastMondayReset();
 
-  if (lastResetTime < expectedReset) {
-    dbLog.log(
-      `Сервер ${serverId}: недельная статистика очищена (понедельник ${new Date(expectedReset).toLocaleString('ru-RU')})`,
-    );
-    await collectionTemp.deleteMany({});
-    await collectionMain.updateOne(
-      userTemp,
-      { $set: { date: Date.now() } },
-      { upsert: true },
-    );
-  }
+  if (lastResetTime >= expectedReset) return null;
+  dbLog.log(
+    `Сервер ${serverId}: недельная статистика очищена (понедельник ${new Date(expectedReset).toLocaleString('ru-RU')})`,
+  );
+  await collectionTemp.deleteMany({});
+  await collectionMain.updateOne(
+    userTemp,
+    { $set: { date: Date.now() } },
+    { upsert: true },
+  );
+  return expectedReset;
+}
+
+/** What the panel keeps of one player: rating, points and the weekly economy. */
+export interface PlayerStanding {
+  steamID: string;
+  eosID: string;
+  rating: PlayerRating | undefined;
+  points: number;
+  weekPoints: number;
+  weekMatches: number;
+}
+
+const STEAM_ID_FILTER = { $regex: '^[0-9]+$' };
+
+/** Standings of `steamIDs`, or of every known player when omitted. */
+export async function getPlayerStandings(
+  serverId: number,
+  steamIDs?: string[],
+): Promise<PlayerStanding[]> {
+  const h = handle(serverId);
+  if (!h || steamIDs?.length === 0) return [];
+  const filter = { _id: steamIDs ? { $in: steamIDs } : STEAM_ID_FILTER };
+  const [mainDocs, tempDocs] = await Promise.all([
+    h.main
+      .find(filter, { projection: { eosID: 1, rating: 1, exp: 1 } })
+      .toArray(),
+    h.temp.find(filter, { projection: { exp: 1, matches: 1 } }).toArray(),
+  ]);
+  const weekly = new Map(tempDocs.map((doc) => [doc._id, doc]));
+  return mainDocs.map((doc) => {
+    const week = weekly.get(doc._id);
+    return {
+      steamID: doc._id,
+      eosID: doc.eosID ?? '',
+      rating: doc.rating,
+      points: doc.exp ?? 0,
+      weekPoints: week?.exp ?? 0,
+      weekMatches: week?.matches?.matches ?? 0,
+    };
+  });
+}
+
+/** One clan seen by the balancer: its tag and the SteamID64 of its members. */
+export interface ClanSnapshot {
+  tag: string;
+  members: Array<{ steamID: string; eosID: string }>;
+}
+
+/**
+ * Every clan tag with members, blacklisted tags excluded. `null` when clan
+ * tags are not tracked here: an empty list would mean "no clans exist".
+ */
+export async function getClanSnapshots(
+  serverId: number,
+): Promise<ClanSnapshot[] | null> {
+  const h = handle(serverId);
+  const collectionClanTags = h?.clanTags;
+  if (!h || !collectionClanTags) return null;
+  const docs = await collectionClanTags
+    .find({ blacklist: { $ne: true }, 'players.0': { $exists: true } })
+    .toArray();
+  const steamIDs = [...new Set(docs.flatMap((doc) => doc.players))];
+  const eosByPlayer = new Map<string, string>();
+  const users = await h.main
+    .find({ _id: { $in: steamIDs } }, { projection: { eosID: 1 } })
+    .toArray();
+  for (const user of users) eosByPlayer.set(user._id, user.eosID ?? '');
+  return docs.map((doc) => ({
+    tag: doc.tag,
+    members: doc.players.map((steamID) => ({
+      steamID,
+      eosID: eosByPlayer.get(steamID) ?? '',
+    })),
+  }));
 }
 
 export async function pushMatchHistory(

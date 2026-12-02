@@ -4,6 +4,7 @@ import { TPlayerConnected } from 'squad-logs';
 import { z } from 'zod';
 import { EVENTS } from '../constants';
 import { definePlugin } from '../core/plugin';
+import { isInStateDir, statePath } from '../utils';
 import { getPlayerBySteamID } from './helpers';
 
 const optionsSchema = z.object({
@@ -46,6 +47,12 @@ export default definePlugin({
   setup({ state, options, logger, registerDisposable }) {
     const { listener } = state;
     const { jsonDir, cfgPath } = options;
+    const cfgWritePath = statePath(path.basename(cfgPath));
+    if (!isInStateDir(cfgPath)) {
+      logger.log(
+        `[levelSync] ${cfgPath} is outside the state directory, writing to ${cfgWritePath}`,
+      );
+    }
 
     let writeChain: Promise<void> = Promise.resolve();
     const serialize = (task: () => Promise<void>): Promise<void> => {
@@ -125,11 +132,11 @@ export default definePlugin({
       lines.push(newLine);
 
       try {
-        await fs.writeFile(cfgPath, lines.join('\n') + '\n', 'utf-8');
+        await fs.writeFile(cfgWritePath, lines.join('\n') + '\n', 'utf-8');
         logger.log(`[levelSync] Обновили ${steamID}: ${newLine}`);
       } catch (err) {
         logger.error(
-          `[levelSync] Ошибка записи ${cfgPath} для ${steamID}: ${
+          `[levelSync] Ошибка записи ${cfgWritePath} для ${steamID}: ${
             (err as Error).message
           }`,
         );

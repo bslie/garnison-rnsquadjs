@@ -93,7 +93,7 @@ Enable a plugin by adding it to a server's `plugins` array with
 | `officialKothDb`     | Syncs KOTH stats to a MariaDB database.                                  |
 | `broadcast`          | Periodic in-game messages (only when players are online).               |
 | `knifeBroadcast`     | Announces knife kills in chat.                                           |
-| `autorestartServers` | Restarts an empty server once its min uptime has passed.                |
+| `autorestartServers` | Asks the panel for a daily restart of an empty server once its min uptime has passed. |
 | `fobExplosionDamage` | Kicks/warns players who blow up their own FOB/HAB.                       |
 | `adminsReloadConfig` | Reloads `Admins.cfg` on change (debounced).                             |
 | `bonuses`            | Awards points for time on the server (seed/classic).                    |
@@ -103,7 +103,7 @@ Enable a plugin by adding it to a server's `plugins` array with
 | `autoKickUnassigned` | Kicks players with no squad after warnings (grace period on join).      |
 | `adminCamBlocker`    | Kicks from squad players who entered admin cam and rejoined.            |
 | `levelSync`          | Writes KOTH levels into a prefix `.cfg`.                                |
-| `autoUpdateMods`     | Tracks all Workshop mods; updates empty servers immediately or occupied servers after the round. |
+| `autoUpdateMods`     | Follows the panel's maintenance plans: reports the server ready at once or after the round; the panel restarts it. |
 | `voteMap`            | Vote to switch to a vanilla map.                                        |
 | `voteMapMods`        | Vote to switch to a modded map.                                         |
 | `openPoints`         | RAAS: vote paid in site coins to turn fog of war off (`!открытьточки`). |

@@ -399,22 +399,6 @@ function expDeltaForGame(field: string): number {
   return 0;
 }
 
-export async function writeLastModUpdateDate(
-  serverId: number,
-  modID: string,
-  date: Date,
-) {
-  const h = handle(serverId);
-  if (!h) return;
-  try {
-    await h.serverInfo.updateOne(
-      { _id: modID },
-      { $set: { lastUpdate: date.toString() } },
-      { upsert: true },
-    );
-  } catch {}
-}
-
 export async function getSteamIDByEOSID(
   serverId: number,
   eosID: string,
@@ -429,17 +413,6 @@ export async function getSteamIDByEOSID(
     { projection: { _id: 1 } },
   );
   return doc?._id ?? null;
-}
-
-export async function getModLastUpdateDate(serverId: number, modID: string) {
-  const h = handle(serverId);
-  if (!h) return;
-  try {
-    const modInfo = await h.serverInfo.findOne({ _id: modID });
-    return modInfo?.lastUpdate;
-  } catch {
-    return undefined;
-  }
 }
 
 export async function createUserIfNullableOrUpdateName(

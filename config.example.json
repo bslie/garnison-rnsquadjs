@@ -202,15 +202,7 @@
     {
       "name": "autoUpdateMods",
       "enabled": false,
-      "options": {
-        "modIDs": [],
-        "steamAPIkey": "${STEAM_API_KEY}",
-        "dockerName": "squad-server",
-        "text": "Сервер перезагрузится после текущей карты для установки обновления.",
-        "textForceUpdate": "Сервер перезагружается для установки обновления.",
-        "intervalBroadcast": 300000,
-        "checkUpdateInterval": 3600000
-      }
+      "options": {}
     },
     {
       "name": "voteMap",

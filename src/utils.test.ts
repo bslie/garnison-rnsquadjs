@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getConfigs } from './utils';
+import { getConfigs, stateDir, statePath } from './utils';
 
 let root: string;
 let slotsDir: string;
@@ -58,5 +58,52 @@ describe('getConfigs', () => {
       expect.anything(),
       expect.stringContaining(`No valid slot configs in ${slotsDir}`),
     );
+  });
+});
+
+describe('statePath', () => {
+  beforeEach(() => {
+    vi.stubEnv('STATE_DIRECTORY', root);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('resolves relative parts under STATE_DIRECTORY', () => {
+    expect(stateDir()).toBe(root);
+    expect(statePath('csv', '1')).toBe(path.join(root, 'csv', '1'));
+  });
+
+  it('accepts absolute paths inside STATE_DIRECTORY', () => {
+    const inside = path.join(root, 'koth');
+    expect(statePath(inside)).toBe(inside);
+  });
+
+  it('rejects absolute paths outside STATE_DIRECTORY', () => {
+    expect(() => statePath('/srv/telemetry')).toThrow(
+      /outside the state directory/,
+    );
+    expect(console.log).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining('/srv/telemetry'),
+    );
+  });
+
+  it('rejects relative paths that climb out of STATE_DIRECTORY', () => {
+    expect(() => statePath('..', 'escape')).toThrow(
+      /outside the state directory/,
+    );
+  });
+
+  it('uses the first entry when systemd lists several directories', () => {
+    vi.stubEnv('STATE_DIRECTORY', `${root}:/var/lib/other`);
+    expect(statePath('a')).toBe(path.join(root, 'a'));
+  });
+
+  it('falls back to the working directory without STATE_DIRECTORY', () => {
+    vi.stubEnv('STATE_DIRECTORY', '');
+    expect(stateDir()).toBe(process.cwd());
+    expect(statePath('csv')).toBe(path.join(process.cwd(), 'csv'));
   });
 });

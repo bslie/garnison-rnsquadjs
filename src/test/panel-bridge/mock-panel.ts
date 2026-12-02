@@ -221,7 +221,7 @@ export class MockPanel {
     this.loseAck = true;
   }
 
-  /** Queues the `ack` of every following `batch` until it is released. */
+  /** Queues the `ack` of every following `batch` and `state_sync` until it is released. */
   holdAcks(): void {
     this.holdingAcks = true;
   }
@@ -438,12 +438,10 @@ export class MockPanel {
         if (!state.receipts.has(frame.idempotency_key)) {
           state.receipts.set(frame.idempotency_key, frame);
         }
-        socket.send(
-          JSON.stringify({
-            type: 'state_sync_ack',
-            idempotency_key: frame.idempotency_key,
-          } satisfies OutboundFrame),
-        );
+        this.reply(socket, {
+          type: 'state_sync_ack',
+          idempotency_key: frame.idempotency_key,
+        });
         return;
       case 'command_result': {
         const waiter = this.pending.get(frame.request_id);
@@ -497,11 +495,16 @@ export class MockPanel {
       return;
     }
     const ack = { type: 'ack', ...positionOf(acked) } satisfies OutboundFrame;
+    this.reply(socket, ack);
+  }
+
+  /** Sends an acknowledgement now, or keeps it while acks are held. */
+  private reply(socket: WebSocket, frame: OutboundFrame): void {
     if (this.holdingAcks) {
-      this.heldAcks.push({ socket, frame: ack });
+      this.heldAcks.push({ socket, frame });
       return;
     }
-    socket.send(JSON.stringify(ack));
+    socket.send(JSON.stringify(frame));
   }
 
   private closeWith(socket: WebSocket, frame: OutboundFrame): void {

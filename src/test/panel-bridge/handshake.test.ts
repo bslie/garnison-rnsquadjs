@@ -299,12 +299,9 @@ describe('bridge handshake', () => {
     const local = openJournal();
     fillRun(local, 2, 5);
     const acks: Cursor[] = [];
-    const { client, readies } = connect();
+    const { client } = connect();
+    client.setLogCatchUpDone(true);
     client.on('ack', ({ run, seq }) => acks.push({ run, seq }));
-    await mock.waitFor(() => readies.length === 1);
-
-    const events = await journalEvents(local);
-    expect(client.send({ type: 'batch', events, caught_up: true })).toBe(true);
 
     await mock.waitFor(() => acks.length === 1);
     expect(acks[0]).toEqual({ run: 2, seq: 5 });

@@ -109,6 +109,8 @@ export class MockPanel {
   private readonly pending = new Map<string, PendingCommand>();
   private failBatch = false;
   private loseAck = false;
+  private holdingAcks = false;
+  private heldAcks: { socket: WebSocket; frame: OutboundFrame }[] = [];
 
   private constructor(
     private readonly options: Required<Omit<MockPanelOptions, 'servers'>>,
@@ -168,6 +170,11 @@ export class MockPanel {
     return this.state(serverId).cursor;
   }
 
+  /** Moves the stored cursor, as if another connection had written. */
+  setCursor(serverId: string, cursor: Cursor | null): void {
+    this.state(serverId).cursor = cursor;
+  }
+
   /** Events stored for the server, duplicates already dropped. */
   events(serverId: string): BridgeEvent[] {
     return this.state(serverId).events;
@@ -212,6 +219,26 @@ export class MockPanel {
   /** Stores the next `batch` but never sends its `ack`. */
   loseNextAck(): void {
     this.loseAck = true;
+  }
+
+  /** Queues the `ack` of every following `batch` until it is released. */
+  holdAcks(): void {
+    this.holdingAcks = true;
+  }
+
+  /**
+   * Sends the oldest `count` queued acks and keeps holding the rest; without
+   * `count` it sends all of them and stops holding.
+   */
+  releaseAcks(count?: number): void {
+    if (count === undefined) this.holdingAcks = false;
+    for (const { socket, frame } of this.heldAcks.splice(
+      0,
+      count ?? this.heldAcks.length,
+    )) {
+      if (socket.readyState === WebSocket.OPEN)
+        socket.send(JSON.stringify(frame));
+    }
   }
 
   /** Closes the server's connection as the panel does on removal. */
@@ -469,12 +496,12 @@ export class MockPanel {
       this.loseAck = false;
       return;
     }
-    socket.send(
-      JSON.stringify({
-        type: 'ack',
-        ...positionOf(acked),
-      } satisfies OutboundFrame),
-    );
+    const ack = { type: 'ack', ...positionOf(acked) } satisfies OutboundFrame;
+    if (this.holdingAcks) {
+      this.heldAcks.push({ socket, frame: ack });
+      return;
+    }
+    socket.send(JSON.stringify(ack));
   }
 
   private closeWith(socket: WebSocket, frame: OutboundFrame): void {

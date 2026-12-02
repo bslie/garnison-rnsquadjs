@@ -3,11 +3,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket, { type RawData } from 'ws';
 import type { Logger } from '../../logger';
-import type { Journal } from './journal';
+import { backfill } from './backfill';
+import { compareCursor, type Journal } from './journal';
 import {
+  MAX_BATCH_EVENTS,
   MAX_FRAME_BYTES,
+  MAX_UNACKED_BATCHES,
   PONG_TIMEOUT_SECS,
   PROTOCOL_VERSION,
+  type BridgeEvent,
+  type Cursor,
   type HelloError,
   type HelloOk,
   type InboundFrame,
@@ -18,6 +23,8 @@ const BRIDGE_PATH = '/bridge';
 const DEFAULT_BACKOFF_INITIAL_MS = 1000;
 const DEFAULT_BACKOFF_MAX_MS = 30_000;
 const CLOSE_NORMAL = 1000;
+/** Bytes of a `batch` frame around its events array. */
+const BATCH_FRAME_OVERHEAD = 64;
 
 /** What the journal holds when the panel answers `hello`. */
 export type LocalRun = {
@@ -141,11 +148,19 @@ export type BridgeClientOptions = {
   /** Silence after which the connection is considered dead. */
   livenessMs?: number;
   random?: () => number;
+  /** Upper bound of the journal read rate while sending; unlimited if unset. */
+  maxBytesPerSecond?: number;
 };
 
 /**
  * The bridge connection of one server: `hello`, run selection on `hello_ok`,
- * typed dispatch of panel frames, liveness and reconnects with backoff.
+ * typed dispatch of panel frames, liveness and reconnects with backoff, and
+ * delivery of the journal in acknowledged batches.
+ *
+ * Only events the journal has made durable are sent. At most
+ * `MAX_UNACKED_BATCHES` batches are in flight; a cumulative `ack` advances the
+ * journal. A new connection resends everything after the last acknowledged
+ * cursor.
  */
 export class BridgeClient {
   private readonly handlers = new Map<
@@ -163,6 +178,16 @@ export class BridgeClient {
   private helloError: HelloError | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
   private livenessTimer: NodeJS.Timeout | null = null;
+  private logCatchUpDone = false;
+  /** Incremented on every handshake and close; stale sender runs stop. */
+  private session = 0;
+  private sentThrough: Cursor | null = null;
+  /** Last cursor of every batch sent and not yet acknowledged. */
+  private inFlight: Cursor[] = [];
+  private caughtUpSent = false;
+  private pumping = false;
+  private rerun = false;
+  private windowWaiter: (() => void) | null = null;
 
   constructor(private readonly options: BridgeClientOptions) {
     this.backoffInitialMs =
@@ -184,8 +209,24 @@ export class BridgeClient {
   /** Closes the connection for good. */
   stop(): void {
     this.current = 'stopped';
+    this.session += 1;
+    this.openWindow();
     this.clearTimers();
     this.socket?.close(CLOSE_NORMAL);
+  }
+
+  /**
+   * Tells the sender that the log catch-up after start is finished or not.
+   * `caught_up` is only set on a batch once this is `true`.
+   */
+  setLogCatchUpDone(done: boolean): void {
+    this.logCatchUpDone = done;
+    if (done) this.kick();
+  }
+
+  /** Tells the sender that the journal made new events durable. */
+  notifyFlushed(): void {
+    this.kick();
   }
 
   /** Sends a frame on a ready connection; `false` when there is none. */
@@ -326,6 +367,8 @@ export class BridgeClient {
         `panel bridge: ${frame.code} error: ${frame.message}`,
       );
     }
+    if (frame.type === 'ack')
+      this.acknowledge({ run: frame.run, seq: frame.seq });
     this.emit(frame.type, frame);
   }
 
@@ -349,16 +392,158 @@ export class BridgeClient {
       return;
     }
     this.attempt = 0;
+    this.session += 1;
+    this.sentThrough = journal.acked;
+    this.inFlight = [];
+    this.caughtUpSent = false;
     this.current = 'ready';
     this.options.logger.log(
       `panel bridge: connected, ${choice.continueLocal ? 'continuing' : 'starting'} run ${choice.run}`,
     );
     this.emit('ready', ok, choice);
+    this.kick();
+  }
+
+  private acknowledge(cursor: Cursor): void {
+    if (!this.sentThrough || compareCursor(cursor, this.sentThrough) > 0) {
+      this.options.logger.warn(
+        `panel bridge: ack ${cursor.run}:${cursor.seq} is beyond what was sent, ignored`,
+      );
+      return;
+    }
+    try {
+      this.options.journal.ack(cursor);
+    } catch (error) {
+      this.options.logger.error(
+        `panel bridge: cannot record ack: ${String(error)}`,
+      );
+      return;
+    }
+    this.inFlight = this.inFlight.filter(
+      (last) => compareCursor(last, cursor) > 0,
+    );
+    this.openWindow();
+  }
+
+  private openWindow(): void {
+    const waiter = this.windowWaiter;
+    this.windowWaiter = null;
+    waiter?.();
+  }
+
+  private kick(): void {
+    if (this.current !== 'ready') return;
+    if (this.pumping) {
+      this.rerun = true;
+      return;
+    }
+    this.pumping = true;
+    void this.pump();
+  }
+
+  /** Runs sender passes until no new work was signalled. */
+  private async pump(): Promise<void> {
+    try {
+      do {
+        this.rerun = false;
+        const session = this.session;
+        try {
+          await this.sendPending(session);
+        } catch (error) {
+          if (session !== this.session) continue;
+          this.options.logger.error(
+            `panel bridge: sending failed: ${String(error)}`,
+          );
+          this.socket?.terminate();
+        }
+      } while (this.rerun && this.current === 'ready');
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  private async sendPending(session: number): Promise<void> {
+    const journal = this.options.journal;
+    const events = this.events(this.sentThrough);
+    try {
+      let next = await events.next();
+      while (!next.done && session === this.session) {
+        const batch: BridgeEvent[] = [];
+        let size = BATCH_FRAME_OVERHEAD;
+        while (
+          !next.done &&
+          batch.length < MAX_BATCH_EVENTS &&
+          (batch.length === 0 || size + next.value.bytes <= MAX_FRAME_BYTES)
+        ) {
+          batch.push(next.value.event);
+          size += next.value.bytes + 1;
+          next = await events.next();
+        }
+        if (!(await this.waitForWindow(session))) return;
+        const last = batch[batch.length - 1];
+        const flushed = journal.flushedThrough();
+        const drained =
+          next.done === true && (!flushed || compareCursor(flushed, last) <= 0);
+        this.sendBatch(batch, drained && this.logCatchUpDone);
+        this.sentThrough = { run: last.run, seq: last.seq };
+        this.inFlight.push(this.sentThrough);
+      }
+      if (session === this.session) this.sendCaughtUp();
+    } finally {
+      await events.return(undefined);
+    }
+  }
+
+  /** An empty batch reports `caught_up` when no event is left to carry it. */
+  private sendCaughtUp(): void {
+    if (this.caughtUpSent || !this.logCatchUpDone) return;
+    const flushed = this.options.journal.flushedThrough();
+    if (
+      flushed &&
+      (!this.sentThrough || compareCursor(flushed, this.sentThrough) > 0)
+    ) {
+      return;
+    }
+    this.sendBatch([], true);
+  }
+
+  private sendBatch(events: BridgeEvent[], caughtUp: boolean): void {
+    if (this.send({ type: 'batch', events, caught_up: caughtUp }) && caughtUp) {
+      this.caughtUpSent = true;
+    }
+  }
+
+  /** Resolves `false` when the connection changed while waiting. */
+  private async waitForWindow(session: number): Promise<boolean> {
+    while (
+      session === this.session &&
+      this.inFlight.length >= MAX_UNACKED_BATCHES
+    ) {
+      await new Promise<void>((resolve) => {
+        this.windowWaiter = resolve;
+      });
+    }
+    return session === this.session;
+  }
+
+  private async *events(
+    after: Cursor | null,
+  ): AsyncGenerator<{ event: BridgeEvent; bytes: number }> {
+    const chunks = backfill(this.options.journal, after, {
+      maxBytesPerSecond: this.options.maxBytesPerSecond,
+    });
+    for await (const chunk of chunks) {
+      for (const event of chunk) {
+        yield { event, bytes: Buffer.byteLength(JSON.stringify(event)) };
+      }
+    }
   }
 
   private closed(socket: WebSocket, code: number, reason: string): void {
     if (socket !== this.socket) return;
     this.socket = null;
+    this.session += 1;
+    this.openWindow();
     if (this.livenessTimer) clearTimeout(this.livenessTimer);
     this.livenessTimer = null;
     const wasReady = this.current === 'ready';

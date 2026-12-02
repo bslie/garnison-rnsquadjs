@@ -1,5 +1,6 @@
 import { initLogger } from '../logger';
 import { initPlugins } from '../plugins';
+import { pluginCommandSink } from '../plugins/panel-bridge';
 import { serversState } from '../serversState';
 import { TSquadJS } from '../types';
 import { initEvents } from './events';
@@ -48,5 +49,5 @@ export const initSquadJS = async ({
   };
 
   await initState(id, getAdmins);
-  await initPlugins(id);
+  await initPlugins(id, pluginCommandSink(serverId));
 };

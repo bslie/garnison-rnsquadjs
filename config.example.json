@@ -13,6 +13,15 @@
   "mapsRegExp": "(?<layerName>[a-zA-Z]+)_(?<layerMode>.*) (?<team1>.*) (?<team2>.*)",
   "plugins": [
     {
+      "name": "panelBridge",
+      "enabled": true,
+      "options": {
+        "socketPath": "/srv/squad/run/bridge/bridge.sock",
+        "token": "${BRIDGE_TOKEN}",
+        "journalDir": "/srv/squad/rnsquadjs/journal"
+      }
+    },
+    {
       "name": "adminSetFogOfWar",
       "enabled": false,
       "options": { "value": 1, "delayMs": 0 }

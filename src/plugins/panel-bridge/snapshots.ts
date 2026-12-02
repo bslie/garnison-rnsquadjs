@@ -33,12 +33,24 @@ export type SnapshotOptions = {
   env: () => EnrichEnv;
   /** Receives the events produced by one step, in order. */
   emit: (events: PendingEvent[]) => void;
+  /**
+   * What the core read before the bridge started. It is the baseline of the
+   * first changes and of the first keyframe, which also carries `admins`.
+   */
+  initial?: {
+    players?: TPlayer[];
+    squads?: TSquad[];
+    serverInfo?: TServerInfo;
+    admins?: TAdmin;
+  };
 };
 
 /** Handle returned by {@link createSnapshots}. */
 export type Snapshots = {
   /** Emits a keyframe of the state known now. */
   keyframe(): void;
+  /** Reads the server info now; `null` when the server does not answer. */
+  readServerInfo(): Promise<TServerInfo | null>;
   /** Removes the listeners and timers. */
   stop(): void;
 };
@@ -114,11 +126,16 @@ function snapshotPlayer(player: TPlayer): SnapshotPlayer {
  * on `NEW_GAME`. On `NEW_GAME` all three are read again and a keyframe follows.
  */
 export function createSnapshots(options: SnapshotOptions): Snapshots {
-  const { coreListener, execute, env, emit } = options;
-  let players: Map<string, TPlayer> | null = null;
-  let squads: Map<string, TSquad> | null = null;
-  let serverInfo: TServerInfo | null = null;
+  const { coreListener, execute, env, emit, initial } = options;
+  let players: Map<string, TPlayer> | null = initial?.players
+    ? new Map(initial.players.map((player) => [playerKey(player), player]))
+    : null;
+  let squads: Map<string, TSquad> | null = initial?.squads
+    ? new Map(initial.squads.map((squad) => [squadKey(squad), squad]))
+    : null;
+  let serverInfo: TServerInfo | null = initial?.serverInfo ?? null;
   let adminsKey: string | null = null;
+  let startAdmins: TAdmin | null = initial?.admins ?? null;
 
   const flush = (events: PendingEvent[]) => {
     if (events.length > 0) emit(events);
@@ -260,6 +277,7 @@ export function createSnapshots(options: SnapshotOptions): Snapshots {
   const pollServerInfo = async () => {
     const info = await query<TServerInfo>(EVENTS.SHOW_SERVER_INFO);
     if (info) onServerInfo(info);
+    return info;
   };
 
   const refreshAll = async () => {
@@ -276,6 +294,16 @@ export function createSnapshots(options: SnapshotOptions): Snapshots {
   const keyframe = () => {
     const e = env();
     const events: PendingEvent[] = [];
+    if (startAdmins && adminsKey === null) {
+      adminsKey = JSON.stringify(startAdmins);
+      events.push(
+        ...toPendingEvents(
+          { event: EVENTS.UPDATED_ADMINS, data: startAdmins },
+          e,
+        ),
+      );
+    }
+    startAdmins = null;
     if (players) {
       events.push(
         pending(
@@ -344,6 +372,7 @@ export function createSnapshots(options: SnapshotOptions): Snapshots {
 
   return {
     keyframe,
+    readServerInfo: pollServerInfo,
     stop() {
       for (const unsubscribe of unsubscribes) unsubscribe();
       clearInterval(infoTimer);

@@ -260,6 +260,40 @@ describe('resuming in the same file', () => {
     expect(h.calls).toEqual(['caughtUp:false', 'caughtUp:true', 'onCaughtUp']);
   });
 
+  it('makes the catch-up durable before it is reported', async () => {
+    const a = broadcast(1, 'a');
+    fs.writeFileSync(logPath, a + broadcast(2, 'b'));
+    saveResume(pointAt(logPath, size(a)));
+    let durable: unknown = 'never reported';
+    const h = harness({
+      client: {
+        setLogCatchUpDone: (done) => {
+          if (done) durable = journal.flushedThrough();
+        },
+      },
+    });
+
+    await h.reader.start();
+
+    expect(durable).toEqual({ run: 1, seq: journal.lastSeq });
+  });
+
+  it('tells whether it continued at a resume point', async () => {
+    const a = broadcast(1, 'a');
+    fs.writeFileSync(logPath, a);
+    const h = harness();
+    expect(h.reader.resumed).toBeNull();
+
+    saveResume(pointAt(logPath, size(a)));
+    await h.reader.start();
+    expect(h.reader.resumed).toBe(true);
+
+    const fresh = harness();
+    journal.writeResume({ log_pos: null, match_id: null, roster: {} });
+    await fresh.reader.start();
+    expect(fresh.reader.resumed).toBe(false);
+  });
+
   it('reports a position that includes lines without events', async () => {
     const lines = broadcast(1, 'a') + noise(2);
     fs.writeFileSync(logPath, lines);

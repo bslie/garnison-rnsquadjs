@@ -1,12 +1,12 @@
 import type { TServerInfo } from 'squad-rcon';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EVENTS } from '../../constants';
+import { EVENTS, UPDATERS_REJECT_TIMEOUT } from '../../constants';
 import { createFakeState, makePlayer, makeSquad } from '../../test/fakes';
 import type { TAdmin } from '../../types';
 import { Roster, RoundResults, type EnrichEnv } from './enrich';
 import type { PendingEvent } from './journal';
 import { MatchTracker } from './match-tracker';
-import { createSnapshots } from './snapshots';
+import { createSnapshots, type SnapshotOptions } from './snapshots';
 
 const START = new Date('2026-03-01T12:00:00Z');
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
@@ -33,7 +33,7 @@ function serverInfo(overrides: Partial<TServerInfo> = {}): TServerInfo {
   };
 }
 
-function harness() {
+function harness(initial?: SnapshotOptions['initial']) {
   const { state, commands } = createFakeState();
   const coreListener = state.coreListener;
   const replies = new Map<string, unknown>();
@@ -62,6 +62,7 @@ function harness() {
     execute,
     env,
     emit: (events) => emitted.push(...events),
+    initial,
   });
 
   const types = () => emitted.map((event) => event.event_type);
@@ -293,6 +294,69 @@ describe('createSnapshots', () => {
     await vi.advanceTimersByTimeAsync(FIFTEEN_MINUTES);
 
     expect(h.emitted).toEqual([]);
+  });
+
+  it('compares the first poll with the state the core read before the bridge', () => {
+    const h = harness({ players: [ALICE, BOB], squads: [SQUAD_ONE] });
+
+    h.coreListener.emit(EVENTS.UPDATED_PLAYERS, [
+      ALICE,
+      { ...BOB, teamID: '1' },
+    ]);
+    h.coreListener.emit(EVENTS.UPDATED_SQUADS, [SQUAD_ONE]);
+
+    expect(h.types()).toEqual(['PLAYER_TEAM_CHANGED']);
+  });
+
+  it('puts the admins read at start into the first keyframe only', () => {
+    const admins: TAdmin = { '7656119000000001': { Admin: true } };
+    const h = harness({
+      players: [ALICE],
+      squads: [SQUAD_ONE],
+      serverInfo: serverInfo(),
+      admins,
+    });
+
+    h.snapshots.keyframe();
+    expect(h.types()).toEqual([
+      'UPDATED_ADMINS',
+      'SNAPSHOT_PLAYERS',
+      'SNAPSHOT_SQUADS',
+      'SNAPSHOT_TEAMS',
+      'SNAPSHOT_SERVER_INFO',
+    ]);
+
+    h.reset();
+    h.snapshots.keyframe();
+    h.coreListener.emit(EVENTS.UPDATED_ADMINS, admins);
+    expect(h.types()).not.toContain('UPDATED_ADMINS');
+  });
+
+  it('does not repeat start admins that changed before the first keyframe', () => {
+    const h = harness({ admins: { '7656119000000001': { Admin: true } } });
+
+    h.coreListener.emit(EVENTS.UPDATED_ADMINS, {});
+    h.snapshots.keyframe();
+
+    expect(h.types()).toEqual(['UPDATED_ADMINS']);
+    expect(h.emitted[0].data).toEqual({ admins: [] });
+  });
+
+  it('reads the server info on request', async () => {
+    const h = harness();
+    h.replies.set(EVENTS.SHOW_SERVER_INFO, serverInfo());
+
+    await expect(h.snapshots.readServerInfo()).resolves.toEqual(serverInfo());
+    expect(h.commands).toContain(EVENTS.SHOW_SERVER_INFO);
+  });
+
+  it('gives null when the server does not answer', async () => {
+    const h = harness();
+
+    const read = h.snapshots.readServerInfo();
+    await vi.advanceTimersByTimeAsync(UPDATERS_REJECT_TIMEOUT);
+
+    await expect(read).resolves.toBeNull();
   });
 
   it('stops listening and polling after stop()', async () => {

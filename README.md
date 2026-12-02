@@ -87,6 +87,7 @@ Enable a plugin by adding it to a server's `plugins` array with
 
 | Plugin               | Purpose                                                                  |
 | -------------------- | ------------------------------------------------------------------------ |
+| `panelBridge`        | Sends the server's events to the panel over its local socket and runs the panel's commands and bans; see below. |
 | `rnsStats`           | Player stats, match history and Glicko-2 rating into MongoDB.            |
 | `rnsLogs`            | Per-match JSON event logs written to disk.                               |
 | `rnsTelemetry`       | CSV telemetry snapshots + anomaly detection (rapid kills, mass TK, etc). |
@@ -111,6 +112,28 @@ Enable a plugin by adding it to a server's `plugins` array with
 | `chatCommands`       | Chat commands: `!admins !report !roll !fix !discord !stats !help`.|
 | `randomizerMaps`     | Randomizes maps, factions and unit types on a new game.                 |
 | `smartBalance`       | Balances teams by headcount and skill, keeping clans/parties together.  |
+
+## Panel bridge
+
+`panelBridge` connects every server to the panel's `bridge.sock` with one
+WebSocket per server. Enabling it moves the reading of `SquadGame.log` into the
+plugin; the other plugins receive the same events as before.
+
+| Option              | Default                             | Description                                        |
+| ------------------- | ----------------------------------- | -------------------------------------------------- |
+| `socketPath`        | `/srv/squad/run/bridge/bridge.sock` | The panel's socket.                                |
+| `token`             | required                            | The server's bridge token, e.g. `${BRIDGE_TOKEN}`. |
+| `journalDir`        | `/srv/squad/rnsquadjs/journal`      | Parent of the per-server journal directories.      |
+| `maxBytesPerSecond` | unlimited                           | Upper bound of the journal read rate while sending. |
+| `flushIntervalMs`   | `200`                               | How often the journal is made durable.             |
+
+Events are written to a journal in `<journalDir>/<server_id>/` and removed only
+after the panel acknowledges them. `resume.json` there records the position in
+the log, so after a restart or a crash the lines written meanwhile are read
+once, flagged as caught up and not given to the other plugins. On `SIGTERM` the
+log is read to its end and the journal is flushed before the connection closes.
+Other plugins reach the panel through `getBridge(serverId)` from
+`src/plugins/panel-bridge/api.ts`.
 
 ## Player rating (ELO)
 

@@ -178,7 +178,8 @@ export type LogResumeOptions = {
   matches: MatchTracker;
   roster: Roster;
   rounds: RoundResults;
-  deriver: DestructionDeriver;
+  /** Turns the mapped events of one entry into the events to journal. */
+  deriver: Pick<DestructionDeriver, 'apply'>;
   /** Receives the parsed events of live lines only, never caught-up ones. */
   emitter: EventEmitter;
   /** Told when the catch-up starts and ends, so batches carry `caught_up`. */
@@ -231,6 +232,7 @@ export class LogResume {
   private pending: Entry | null = null;
   private position: LogPos | null = null;
   private catchingUp = false;
+  private resumedFromPoint: boolean | null = null;
   private backfillLines = 0;
   private backfillEvents = 0;
   private lastDataAt = 0;
@@ -255,6 +257,14 @@ export class LogResume {
   }
 
   /**
+   * Whether the last {@link LogResume.start} continued at a usable resume
+   * point; `null` before it.
+   */
+  get resumed(): boolean | null {
+    return this.resumedFromPoint;
+  }
+
+  /**
    * Reads the log from the resume point, emits `BRIDGE_STARTED`, any
    * `BRIDGE_GAP` and `BRIDGE_BACKFILL`, then tails the live log.
    */
@@ -268,6 +278,7 @@ export class LogResume {
     }
     const plan = this.plan(resume?.log_pos ?? null);
     this.position = plan.position;
+    this.resumedFromPoint = plan.gap === null;
     const startedAt = this.now();
 
     journal.append(
@@ -323,6 +334,9 @@ export class LogResume {
       ),
       null,
     );
+    // Everything read so far must be durable first: a batch that closes the
+    // catch-up carries only durable events.
+    journal.flush();
     client?.setLogCatchUpDone(true);
     this.options.onCaughtUp?.();
     this.startTail();

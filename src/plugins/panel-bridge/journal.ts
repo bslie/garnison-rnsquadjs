@@ -367,6 +367,15 @@ export class Journal {
     }
   }
 
+  /** Time `resume.json` was last written; `null` when there is none. */
+  resumeWrittenAt(): Date | null {
+    try {
+      return fs.statSync(path.join(this.serverDir, RESUME_FILE)).mtime;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Starts a new run and moves the old segments to `trash/`. When they held
    * unacknowledged events, the first event of the new run is a `BRIDGE_GAP`

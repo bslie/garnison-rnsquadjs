@@ -1284,6 +1284,19 @@ describe('Roster', () => {
     expect(restored.byName('Twin')).toEqual({ status: 'missing' });
   });
 
+  it('replaces the players when a saved roster is loaded', () => {
+    const roster = Roster.fromJSON({
+      Old: { steam_id: STEAM_A, eos_id: EOS_A, team_id: 1, squad_id: null },
+    });
+
+    roster.load({
+      Bob: { steam_id: STEAM_B, eos_id: EOS_B, team_id: 2, squad_id: null },
+    });
+
+    expect(roster.byName('Old')).toEqual({ status: 'missing' });
+    expect(roster.byName('Bob').status).toBe('found');
+  });
+
   it('resolves catch-up lines from a restored roster', () => {
     const roster = Roster.fromJSON({
       Bob: { steam_id: STEAM_B, eos_id: EOS_B, team_id: 2, squad_id: null },

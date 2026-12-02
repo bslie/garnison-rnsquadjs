@@ -211,14 +211,19 @@ export class Roster {
     return entries;
   }
 
-  /** Rebuilds a roster saved by {@link Roster.toJSON}. */
-  static fromJSON(entries: Record<string, RosterEntry>): Roster {
-    const roster = new Roster();
-    roster.players = Object.entries(entries).map(([name, entry]) => ({
+  /** Replaces the roster with entries saved by {@link Roster.toJSON}. */
+  load(entries: Record<string, RosterEntry>): void {
+    this.players = Object.entries(entries).map(([name, entry]) => ({
       ...EMPTY_PLAYER,
       ...entry,
       name,
     }));
+  }
+
+  /** Rebuilds a roster saved by {@link Roster.toJSON}. */
+  static fromJSON(entries: Record<string, RosterEntry>): Roster {
+    const roster = new Roster();
+    roster.load(entries);
     return roster;
   }
 }
@@ -300,7 +305,7 @@ function handler<T>(fn: (data: T, env: EnrichEnv) => PendingEvent[]): Handler {
  * Parses a Squad log timestamp (`2026.03.01-12.00.00:123`, UTC); RCON events
  * carry the `Date` they were received at.
  */
-function logTime(time: string | Date, fallback: Date): Date {
+export function logTime(time: string | Date, fallback: Date): Date {
   if (time instanceof Date) {
     return Number.isNaN(time.getTime()) ? fallback : time;
   }

@@ -198,6 +198,18 @@ describe('Journal', () => {
     expect(journal.readResume()).toEqual(state);
   });
 
+  it('reports when resume.json was written', () => {
+    const journal = open();
+    journal.startRun(1);
+    expect(journal.resumeWrittenAt()).toBeNull();
+
+    journal.writeResume({ log_pos: null, match_id: null, roster: {} });
+
+    expect(journal.resumeWrittenAt()?.getTime()).toBe(
+      fs.statSync(path.join(serverDir(), 'resume.json')).mtime.getTime(),
+    );
+  });
+
   it('never reports an event as durable before its fdatasync succeeds', () => {
     const journal = open();
     journal.startRun(1);

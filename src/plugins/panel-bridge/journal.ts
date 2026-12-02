@@ -334,6 +334,14 @@ export class Journal {
     return this.ackedCursor;
   }
 
+  /** Whether any journaled event is newer than the acknowledged cursor. */
+  hasUnacked(): boolean {
+    return this.segments.some(
+      (segment) =>
+        segment.lastSeq >= segment.firstSeq && !this.isAcked(segment),
+    );
+  }
+
   /** Log position of the newest record that has one. */
   lastLogPos(): LogPos | null {
     return this.logPos;

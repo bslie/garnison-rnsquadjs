@@ -471,6 +471,21 @@ describe('Journal', () => {
     expect(journal.flushedThrough()).toBeNull();
   });
 
+  it('reports unacknowledged events until the ack covers the newest one', () => {
+    const journal = open();
+    expect(journal.hasUnacked()).toBe(false);
+    journal.startRun(1);
+    expect(journal.hasUnacked()).toBe(false);
+    appendNext(journal);
+    appendNext(journal);
+    expect(journal.hasUnacked()).toBe(true);
+    journal.flush();
+    journal.ack({ run: 1, seq: 1 });
+    expect(journal.hasUnacked()).toBe(true);
+    journal.ack({ run: 1, seq: 2 });
+    expect(journal.hasUnacked()).toBe(false);
+  });
+
   it('yields only durable events after the cursor, in chunks of the requested size', async () => {
     const journal = open();
     journal.startRun(1);

@@ -1,7 +1,7 @@
 {
   "name": "squad-rcon",
   "version": "1.0.16",
-  "main": "src/index.ts",
+  "main": "lib/index.js",
   "repository": "https://github.com/iamalone98/squad-rcon.git",
   "author": "I-Am Alone <iamalone9828@gmail.com>",
   "license": "MIT",

@@ -33,6 +33,7 @@ import {
 } from 'squad-rcon';
 import { EVENTS } from '../constants';
 import { TPlayer, TPlayerRoleChanged, TPluginProps } from '../types';
+import { statePath } from '../utils';
 import { createActivityBridgeClient } from './activityBridgeClient';
 import {
   getPlayer,
@@ -53,7 +54,7 @@ interface LogData {
 
 export const rnsLogs: TPluginProps = (state, options) => {
   const { logger, listener } = state;
-  const { logPath } = options;
+  const logPath = options.logPath ? statePath(String(options.logPath)) : '';
   const opt = options as Record<string, unknown>;
   const logVehicleSeats = opt.logVehicleSeats !== false;
   const logRespawns = opt.logRespawns === true;

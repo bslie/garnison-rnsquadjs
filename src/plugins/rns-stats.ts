@@ -11,6 +11,8 @@ import { z } from 'zod';
 import { EVENTS } from '../constants';
 import {
   classifyVehicle,
+  DEFAULT_GLICKO,
+  displayRating,
   isCombatVehicle,
   isSupportVehicle,
   VehicleClass,
@@ -19,9 +21,13 @@ import { definePlugin } from '../core/plugin';
 import {
   applyMatchElo,
   bulkUpdatePlayerMinute,
+  ClanSnapshot,
   creatingTimeStamp,
   EloParticipant,
+  getClanSnapshots,
+  getPlayerStandings,
   MinutePlayer,
+  PlayerStanding,
   pushMatchHistory,
   updateGames,
   updateUser,
@@ -33,6 +39,15 @@ import {
   getPlayerBySteamID,
   getSquadByID,
 } from './helpers';
+import { getBridge } from './panel-bridge/api';
+import type {
+  ClanTagsSync,
+  MatchResultPlayer,
+  MatchResultSync,
+  PlayerRatingRow,
+  PlayerRef,
+  WeekResetSync,
+} from './panel-bridge/protocol';
 
 interface MatchPlayerStats {
   steamID: string;
@@ -61,6 +76,98 @@ interface MatchTicketInfo {
   tickets?: number;
 }
 
+/** Rating period the panel stores the plugin's ratings under. */
+export const PERIOD_KEY = 'all-time';
+
+const BULK_FIRST_DELAY_MS = 15_000;
+const BULK_INTERVAL_MS = 30 * 60_000;
+const STEAM_ID = /^\d{17}$/;
+const EOS_ID = /^[0-9a-f]{32}$/i;
+
+/** A player reference the panel accepts; `null` without a valid SteamID64. */
+export function playerRef(steamID: string, eosID?: string): PlayerRef | null {
+  if (!STEAM_ID.test(steamID)) return null;
+  return {
+    steam_id: steamID,
+    eos_id: eosID && EOS_ID.test(eosID) ? eosID : null,
+  };
+}
+
+/** Points a player earned in a match from the plugin's own counters. */
+export function matchPoints(
+  stats: Pick<
+    MatchPlayerStats,
+    'kills' | 'revives' | 'death' | 'teamkills' | 'wasCommander'
+  >,
+  result: 'won' | 'lose',
+): number {
+  const games = result === 'won' ? 10 : -5;
+  return (
+    stats.kills * 2 +
+    stats.revives * 2 -
+    stats.death -
+    stats.teamkills * 2 +
+    games * (stats.wasCommander ? 2 : 1)
+  );
+}
+
+type DisplayMode = 'conservative' | 'mu';
+
+/** Rating shown for a player, from the Glicko state or the default one. */
+export function ratingOf(
+  standing: Pick<PlayerStanding, 'rating'> | undefined,
+  mode: DisplayMode,
+): number {
+  return displayRating(standing?.rating ?? DEFAULT_GLICKO, mode);
+}
+
+/** A `player_ratings` row; `null` when the player has no valid reference. */
+export function ratingRow(
+  standing: PlayerStanding,
+  mode: DisplayMode,
+): PlayerRatingRow | null {
+  const player = playerRef(standing.steamID, standing.eosID);
+  if (!player) return null;
+  return {
+    player,
+    rating: ratingOf(standing, mode),
+    elo: (standing.rating ?? DEFAULT_GLICKO).mu,
+    points: standing.points,
+    week_points: standing.weekPoints,
+    week_matches: standing.weekMatches,
+  };
+}
+
+/** `week_reset` for the week that started at `resetAt` (ms). */
+export function weekResetData(resetAt: number): WeekResetSync {
+  const start = new Date(resetAt);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return {
+    week_id: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`,
+    reset_at: start.toISOString(),
+  };
+}
+
+const MAX_CLAN_TAG = 32;
+
+/** The full `clan_tags` snapshot; clans without a usable tag or member are left out. */
+export function clanTagsData(clans: ClanSnapshot[]): ClanTagsSync {
+  const entries = new Map<string, ClanTagsSync['clans'][number]>();
+  for (const clan of clans) {
+    const tag = clan.tag.trim();
+    if (!tag || tag.length > MAX_CLAN_TAG || /\p{Cc}/u.test(tag)) continue;
+    const members = clan.members
+      .map((member) => playerRef(member.steamID, member.eosID))
+      .filter((ref): ref is PlayerRef => ref !== null)
+      .sort((a, b) => ((a.steam_id ?? '') < (b.steam_id ?? '') ? -1 : 1));
+    if (members.length === 0) continue;
+    entries.set(tag, { tag, name: tag, members });
+  }
+  return {
+    clans: [...entries.values()].sort((a, b) => (a.tag < b.tag ? -1 : 1)),
+  };
+}
+
 export default definePlugin({
   name: 'rnsStats',
   description: 'Сбор статистики игроков и истории матчей в БД.',
@@ -73,6 +180,76 @@ export default definePlugin({
     const { listener, logger, id } = state;
     const { eloEnabled, eloMinPlayers, eloDisplayMode } = options;
     let winner: string;
+
+    let bridgeNoticed = false;
+    const bridge = () => {
+      const api = getBridge(state.serverId);
+      if (!api && !bridgeNoticed) {
+        bridgeNoticed = true;
+        logger.log('Мост панели выключен: синхронизация состояния пропущена.');
+      }
+      return api;
+    };
+    const sentRatings = new Map<string, string>();
+    let sentClans = '';
+
+    const standingsToRows = (standings: PlayerStanding[]) =>
+      standings
+        .map((standing) => ratingRow(standing, eloDisplayMode))
+        .filter((row): row is PlayerRatingRow => row !== null)
+        .sort((a, b) =>
+          (a.player.steam_id ?? '') < (b.player.steam_id ?? '') ? -1 : 1,
+        );
+
+    const sendChangedRatings = (rows: PlayerRatingRow[]) => {
+      const api = bridge();
+      if (!api) return;
+      const changed = rows.filter(
+        (row) =>
+          sentRatings.get(row.player.steam_id ?? '') !== JSON.stringify(row),
+      );
+      if (changed.length === 0) return;
+      api.stateSync('player_ratings', PERIOD_KEY, {
+        period_key: PERIOD_KEY,
+        rows: changed,
+      });
+      for (const row of changed) {
+        sentRatings.set(row.player.steam_id ?? '', JSON.stringify(row));
+      }
+    };
+
+    // An empty snapshot would delete the whole period on the panel.
+    const sendRatingsSnapshot = async () => {
+      const api = bridge();
+      if (!api) return;
+      const rows = standingsToRows(await getPlayerStandings(id));
+      if (rows.length === 0) return;
+      api.stateSync('player_ratings_bulk', PERIOD_KEY, {
+        period_key: PERIOD_KEY,
+        rows,
+      });
+      sentRatings.clear();
+      for (const row of rows) {
+        sentRatings.set(row.player.steam_id ?? '', JSON.stringify(row));
+      }
+    };
+
+    const sendClans = async () => {
+      const api = bridge();
+      if (!api) return;
+      const clans = await getClanSnapshots(id);
+      if (!clans) return;
+      const data = clanTagsData(clans);
+      const fingerprint = JSON.stringify(data);
+      if (fingerprint === sentClans) return;
+      api.stateSync('clan_tags', 'all', data);
+      sentClans = fingerprint;
+    };
+
+    const syncFull = () =>
+      Promise.all([sendRatingsSnapshot(), sendClans()]).catch((error) =>
+        logger.error(`Синхронизация с панелью не удалась: ${error}`),
+      );
 
     let matchStartTime: number = Date.now();
     let matchPlayerStats: Map<string, MatchPlayerStats> = new Map();
@@ -207,6 +384,80 @@ export default definePlugin({
       });
     };
 
+    type RoundEnd = {
+      matchId: string | null;
+      layer: string | null;
+      winnerTeam: string;
+      tickets: [number, number];
+      isSeed: boolean;
+      finished: MatchPlayerStats[];
+      participantIDs: string[];
+      ratingsBefore: PlayerStanding[];
+      resetAt: number | null;
+    };
+
+    const matchResultOf = (
+      round: RoundEnd,
+      after: PlayerStanding[],
+    ): MatchResultSync | null => {
+      const winnerTeam = Number(round.winnerTeam);
+      if (!round.matchId || !round.layer || round.isSeed) return null;
+      if (!Number.isInteger(winnerTeam) || winnerTeam < 1) return null;
+      const before = new Map(round.ratingsBefore.map((p) => [p.steamID, p]));
+      const current = new Map(after.map((p) => [p.steamID, p]));
+      const players: MatchResultPlayer[] = [];
+      for (const st of round.finished) {
+        const teamId = Number(st.teamID);
+        const eosID =
+          current.get(st.steamID)?.eosID ||
+          getPlayerBySteamID(state, st.steamID)?.eosID;
+        const player = playerRef(st.steamID, eosID);
+        if (!player || !Number.isInteger(teamId) || teamId < 0) continue;
+        players.push({
+          player,
+          team_id: teamId,
+          points: matchPoints(
+            st,
+            st.teamID === round.winnerTeam ? 'won' : 'lose',
+          ),
+          rating_before: ratingOf(before.get(st.steamID), eloDisplayMode),
+          rating_after: ratingOf(current.get(st.steamID), eloDisplayMode),
+        });
+      }
+      players.sort((a, b) =>
+        (a.player.steam_id ?? '') < (b.player.steam_id ?? '') ? -1 : 1,
+      );
+      return {
+        match_id: round.matchId,
+        layer: round.layer,
+        winner_team: winnerTeam,
+        tickets: round.tickets,
+        players,
+      };
+    };
+
+    const syncRoundEnd = async (round: RoundEnd) => {
+      const api = bridge();
+      if (!api) return;
+      try {
+        const after = await getPlayerStandings(id, round.participantIDs);
+        const result = matchResultOf(round, after);
+        if (result) api.stateSync('match_result', result.match_id, result);
+        if (round.resetAt !== null) {
+          const reset = weekResetData(round.resetAt);
+          api.stateSync('week_reset', reset.week_id, reset);
+          await sendRatingsSnapshot();
+        } else {
+          sendChangedRatings(standingsToRows(after));
+        }
+        await sendClans();
+      } catch (error) {
+        logger.error(
+          `Синхронизация итогов матча с панелью не удалась: ${error}`,
+        );
+      }
+    };
+
     const onRoundEnded = async () => {
       if (state.skipmap) return;
 
@@ -214,6 +465,7 @@ export default definePlugin({
       if (!players) return;
 
       const matchEndTime = Date.now();
+      const panelMatchId = bridge()?.currentMatchId() ?? null;
       const matchID = `${id}_${matchEndTime}_${++matchCounter}`;
 
       flushVehicles(matchEndTime);
@@ -306,6 +558,13 @@ export default definePlugin({
 
         await Promise.all(pushPromises);
 
+        const participantIDs = [...matchPlayerStats.keys()];
+        const ratingsBefore = bridge()
+          ? await getPlayerStandings(id, participantIDs)
+          : [];
+        const winnerTeam = winner;
+        const finished = [...matchPlayerStats.values()];
+
         if (eloEnabled && winner && !isSeed) {
           const participants: EloParticipant[] = [];
           for (const [steamID, st] of matchPlayerStats) {
@@ -346,7 +605,18 @@ export default definePlugin({
 
         winner = '';
         resetMatchState();
-        await creatingTimeStamp(id);
+        const resetAt = await creatingTimeStamp(id);
+        await syncRoundEnd({
+          matchId: panelMatchId,
+          layer,
+          winnerTeam,
+          tickets: [team1.tickets ?? 0, team2.tickets ?? 0],
+          isSeed,
+          finished,
+          participantIDs,
+          ratingsBefore,
+          resetAt,
+        });
       } catch (error) {
         logger.error(`Произошла ошибка при обновлении данных игрока: ${error}`);
       }
@@ -605,7 +875,12 @@ export default definePlugin({
     listener.on(EVENTS.FOB_PLACED, onFobPlaced);
     listener.on(EVENTS.NEW_GAME, onNewGame);
 
+    const firstSync = setTimeout(() => void syncFull(), BULK_FIRST_DELAY_MS);
+    const periodicSync = setInterval(() => void syncFull(), BULK_INTERVAL_MS);
+
     registerDisposable(() => {
+      clearTimeout(firstSync);
+      clearInterval(periodicSync);
       listener.off(EVENTS.PLAYER_DAMAGED, onDamaged);
       listener.off(EVENTS.PLAYER_WOUNDED, onWounded);
       listener.off(EVENTS.PLAYER_DIED, onDied);

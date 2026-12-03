@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { splitDenseParties } from './rnsdb';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { getLastMondayReset, splitDenseParties } from './rnsdb';
 
 const fromPairs = (pairs: Array<[string, string, number]>) => {
   const m = new Map<string, number>();
@@ -41,5 +41,47 @@ describe('splitDenseParties', () => {
       ['a', 'b', 'c', 'd'],
       ['e', 'f', 'g', 'h'],
     ]);
+  });
+});
+
+describe('getLastMondayReset', () => {
+  const originalTz = process.env.TZ;
+
+  beforeEach(() => {
+    process.env.TZ = 'Europe/Moscow';
+  });
+
+  afterEach(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  });
+
+  const at = (iso: string) => new Date(iso);
+
+  it('stays on the previous Monday until 06:00 Moscow time', () => {
+    expect(getLastMondayReset(at('2026-03-02T05:59:59+03:00'))).toBe(
+      at('2026-02-23T06:00:00+03:00').getTime(),
+    );
+  });
+
+  it('starts the new week at 06:00:00 Moscow time on Monday', () => {
+    expect(getLastMondayReset(at('2026-03-02T06:00:00+03:00'))).toBe(
+      at('2026-03-02T06:00:00+03:00').getTime(),
+    );
+  });
+
+  it('keeps the same week through Sunday night', () => {
+    expect(getLastMondayReset(at('2026-03-08T23:59:59+03:00'))).toBe(
+      at('2026-03-02T06:00:00+03:00').getTime(),
+    );
+  });
+
+  it('crosses the year boundary', () => {
+    expect(getLastMondayReset(at('2027-01-01T12:00:00+03:00'))).toBe(
+      at('2026-12-28T06:00:00+03:00').getTime(),
+    );
+    expect(getLastMondayReset(at('2026-12-28T05:59:59+03:00'))).toBe(
+      at('2026-12-21T06:00:00+03:00').getTime(),
+    );
   });
 });

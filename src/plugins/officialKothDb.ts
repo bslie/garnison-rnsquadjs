@@ -5,6 +5,7 @@ import { TPlayerConnected, TPlayerDisconnected } from 'squad-logs';
 import { EVENTS } from '../constants';
 import { getSteamIDByEOSID } from '../rnsdb';
 import { TPluginProps } from '../types';
+import { statePath } from '../utils';
 import { getPlayerByEOSID } from './helpers.js';
 
 const INTERVAL_MS = 90_000;
@@ -225,9 +226,7 @@ export const officialKothDb: TPluginProps = (state, options) => {
       { tableName: 'KOTH_PlayerData', timestamps: false },
     );
 
-  const resolvedKothPath = path.isAbsolute(kothFolderPath)
-    ? kothFolderPath
-    : path.resolve(process.cwd(), kothFolderPath);
+  const resolvedKothPath = statePath(kothFolderPath);
   const playerFilePath = (steamID: string) =>
     path.join(resolvedKothPath, `${steamID}.json`);
   const serverSettingsPath = path.join(resolvedKothPath, 'ServerSettings.json');

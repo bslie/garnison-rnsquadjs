@@ -36,6 +36,7 @@ import {
   TPlayerTeamChanged,
   TPluginProps,
 } from '../types';
+import { statePath } from '../utils';
 import {
   getPlayer,
   getPlayerByController,
@@ -355,7 +356,7 @@ function isFriendlyDeployable(weapon: string, deployable: string): boolean {
 
 export const rnsTelemetry: TPluginProps = (state, options) => {
   const { logger, listener, id } = state;
-  const csvPath = options.csvPath || options.logPath || '/srv/telemetry';
+  const csvPath = statePath(options.csvPath || options.logPath || 'telemetry');
   const serverId = options.serverId || String(id);
   const snapshotIntervalMs = Number(options.snapshotInterval) || 60000;
   const retentionDays = Number(options.retentionDays) || 30;

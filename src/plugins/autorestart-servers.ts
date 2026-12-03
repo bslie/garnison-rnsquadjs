@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { EVENTS } from '../constants';
-import { adminKillServer } from '../core';
 import { definePlugin } from '../core/plugin';
 import {
   createTimeStampForRestartServer,
   getTimeStampForRestartServer,
 } from '../rnsdb';
 import { getPlayers } from './helpers';
+import { getBridge } from './panel-bridge/api';
 
 const optionsSchema = z.object({
   emptyGraceMs: z.coerce.number().int().positive().default(300000),
@@ -18,7 +18,7 @@ export default definePlugin({
   description: 'Авторестарт пустого сервера раз в сутки.',
   optionsSchema,
   setup({ state, options, logger, registerDisposable }) {
-    const { listener, execute, id } = state;
+    const { listener, id } = state;
     const { emptyGraceMs, minUptimeMs } = options;
     let restartTimeout: NodeJS.Timeout | null = null;
 
@@ -33,9 +33,18 @@ export default definePlugin({
       restartTimeout = setTimeout(async () => {
         restartTimeout = null;
         try {
-          logger.log('Рестарт сервера...');
+          const bridge = getBridge(state.serverId);
+          if (!bridge?.isConnected()) {
+            logger.warn('Нет связи с панелью: рестарт отложен');
+            return;
+          }
+          logger.log('Запрос рестарта сервера у панели...');
           await createTimeStampForRestartServer(id);
-          await adminKillServer(execute);
+          if (!bridge.restartRequest('daily')) {
+            logger.warn(
+              'Запрос рестарта не отправлен: связь с панелью потеряна',
+            );
+          }
         } catch (e) {
           logger.error(`autorestartServers: ошибка рестарта: ${String(e)}`);
         }

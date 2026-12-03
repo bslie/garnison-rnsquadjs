@@ -8,7 +8,7 @@ skill-rating (ELO) system.
 This is a TypeScript fork of
 [SquadJS](https://github.com/Team-Silver-Sphere/SquadJS) with several additions:
 
-- **Multiple servers** from a single process and config file.
+- **Multiple servers** from a single process, one config per server slot.
 - **Built-in maps and mods** support (layer/faction/unit-type data in
   `layers.json`).
 - **Typed plugin contract** (`definePlugin` + zod options) with automatic
@@ -30,55 +30,54 @@ cd RNSquadJS
 yarn install
 ```
 
-Create a `config.json` in the project root (see
-[config.example.json](./config.example.json)), then start it:
+Every Squad server of the host has a slot directory with its own
+`rnsquadjs.json` (see [config.example.json](./config.example.json)); one process
+serves all of them:
 
 ```bash
 yarn start:dev    # development (ts-node + nodemon)
 yarn start:prod   # build then run from lib/
+node lib/index.js --check-config   # validate every slot config, exit 0/1
 ```
 
 ## Configuration
 
-The config is a JSON object keyed by server id. Each server entry:
+Slot configs are read from `$RNSQUADJS_SLOTS_DIR/<slot>/rnsquadjs.json`
+(default `/srv/squad/slots`; slot directories may be symlinks), in slot order.
 
-| Field            | Description                                              |
-| ---------------- | ------------------------------------------------------- |
-| `host`           | RCON host (server IP).                                  |
-| `port`           | RCON port.                                              |
-| `password`       | RCON password.                                          |
-| `logFilePath`    | Path to `SquadGame.log`.                                |
-| `adminsFilePath` | Path to `Admins.cfg`.                                   |
-| `mapsName`       | Maps data file name (e.g. `vanilla.json`).              |
-| `db`             | MongoDB connection string (optional).                   |
-| `database`       | MongoDB database name (optional).                       |
-| `mapsRegExp`     | Regex used to parse layer names (optional).             |
-| `ftp`            | `{ username, password }` for SFTP log access (optional).|
-| `plugins`        | Array of `{ name, enabled, options }`.                  |
+| Field        | Description                                                         |
+| ------------ | ------------------------------------------------------------------- |
+| `server_id`  | Server UUID in the panel.                                           |
+| `id`         | Numeric server id (`servers.rns_id`), the key of its MongoDB data.  |
+| `rcon`       | `{ host = "127.0.0.1", port, password }`.                           |
+| `logDir`     | Directory with `SquadGame.log`.                                     |
+| `adminsFile` | Path to `Admins.cfg` (default `<slot dir>/config/Admins.cfg`).      |
+| `mapsName`   | Maps data file name (default `vanilla.json`).                       |
+| `db`         | MongoDB connection string (optional).                               |
+| `database`   | MongoDB database name (optional).                                   |
+| `mapsRegExp` | Regex used to parse layer names (optional).                         |
+| `plugins`    | Array of `{ name, enabled = false, options = {} }`.                 |
+
+Relative `logDir` and `adminsFile` are resolved against the slot directory.
+Unknown keys are rejected. A slot with an error (bad JSON, schema, unresolved
+variable, `server_id` or `id` shared with another slot) is reported by slot and
+JSON path and not started; the other slots start normally. All servers start
+at once, so one with an unreachable RCON does not delay the rest. A failing event
+listener of one server is logged with its `server_id` and does not stop the
+other listeners or servers.
 
 Each server writes to its own database: set a different `db`/`database` per
 server and its stats, ratings and smart-balance data go to that database.
 Servers that share the same `db` + `database` reuse a single connection (handy
 for one shared leaderboard across servers).
 
-Running multiple servers is just multiple top-level keys:
+### Secrets
 
-```json
-{
-  "1": { "host": "127.0.0.1", "port": 21114, "plugins": [] },
-  "2": { "host": "127.0.0.1", "port": 21124, "plugins": [] }
-}
-```
-
-### Secrets via environment variables
-
-Any value in `config.json` may reference an environment variable with
-`${ENV_VAR}`. Values are taken from the process environment or a local `.env`
-file (copy from `.env.example`). Both `config.json` and `.env` are gitignored.
-
-```json
-{ "password": "${RCON_PASSWORD}", "db": "${MONGO_URI}" }
-```
+Any string value may reference `${NAME}`. Variables come only from the
+credentials directory (`$CREDENTIALS_DIRECTORY`, set by systemd
+`LoadCredential=`): `common.env` for all slots, overridden by
+`slots_<slot>.env` for one slot. The process environment is never used; see
+[.env.example](./.env.example) for the keys.
 
 ## Plugins
 
@@ -88,13 +87,14 @@ Enable a plugin by adding it to a server's `plugins` array with
 
 | Plugin               | Purpose                                                                  |
 | -------------------- | ------------------------------------------------------------------------ |
+| `panelBridge`        | Sends the server's events to the panel over its local socket and runs the panel's commands and bans; see below. |
 | `rnsStats`           | Player stats, match history and Glicko-2 rating into MongoDB.            |
 | `rnsLogs`            | Per-match JSON event logs written to disk.                               |
 | `rnsTelemetry`       | CSV telemetry snapshots + anomaly detection (rapid kills, mass TK, etc). |
 | `officialKothDb`     | Syncs KOTH stats to a MariaDB database.                                  |
 | `broadcast`          | Periodic in-game messages (only when players are online).               |
 | `knifeBroadcast`     | Announces knife kills in chat.                                           |
-| `autorestartServers` | Restarts an empty server once its min uptime has passed.                |
+| `autorestartServers` | Asks the panel for a daily restart of an empty server once its min uptime has passed. |
 | `fobExplosionDamage` | Kicks/warns players who blow up their own FOB/HAB.                       |
 | `adminsReloadConfig` | Reloads `Admins.cfg` on change (debounced).                             |
 | `bonuses`            | Awards points for time on the server (seed/classic).                    |
@@ -104,7 +104,7 @@ Enable a plugin by adding it to a server's `plugins` array with
 | `autoKickUnassigned` | Kicks players with no squad after warnings (grace period on join).      |
 | `adminCamBlocker`    | Kicks from squad players who entered admin cam and rejoined.            |
 | `levelSync`          | Writes KOTH levels into a prefix `.cfg`.                                |
-| `autoUpdateMods`     | Tracks all Workshop mods; updates empty servers immediately or occupied servers after the round. |
+| `autoUpdateMods`     | Follows the panel's maintenance plans: reports the server ready at once or after the round; the panel restarts it. |
 | `voteMap`            | Vote to switch to a vanilla map.                                        |
 | `voteMapMods`        | Vote to switch to a modded map.                                         |
 | `openPoints`         | RAAS: vote paid in site coins to turn fog of war off (`!открытьточки`). |
@@ -112,6 +112,28 @@ Enable a plugin by adding it to a server's `plugins` array with
 | `chatCommands`       | Chat commands: `!admins !report !roll !fix !discord !stats !help`.|
 | `randomizerMaps`     | Randomizes maps, factions and unit types on a new game.                 |
 | `smartBalance`       | Balances teams by headcount and skill, keeping clans/parties together.  |
+
+## Panel bridge
+
+`panelBridge` connects every server to the panel's `bridge.sock` with one
+WebSocket per server. Enabling it moves the reading of `SquadGame.log` into the
+plugin; the other plugins receive the same events as before.
+
+| Option              | Default                             | Description                                        |
+| ------------------- | ----------------------------------- | -------------------------------------------------- |
+| `socketPath`        | `/srv/squad/run/bridge/bridge.sock` | The panel's socket.                                |
+| `token`             | required                            | The server's bridge token, e.g. `${BRIDGE_TOKEN}`. |
+| `journalDir`        | `/srv/squad/rnsquadjs/journal`      | Parent of the per-server journal directories.      |
+| `maxBytesPerSecond` | unlimited                           | Upper bound of the journal read rate while sending. |
+| `flushIntervalMs`   | `200`                               | How often the journal is made durable.             |
+
+Events are written to a journal in `<journalDir>/<server_id>/` and removed only
+after the panel acknowledges them. `resume.json` there records the position in
+the log, so after a restart or a crash the lines written meanwhile are read
+once, flagged as caught up and not given to the other plugins. On `SIGTERM` the
+log is read to its end and the journal is flushed before the connection closes.
+Other plugins reach the panel through `getBridge(serverId)` from
+`src/plugins/panel-bridge/api.ts`.
 
 ## Player rating (ELO)
 
@@ -190,9 +212,18 @@ yarn test          # Vitest
 yarn lint:check    # tsc --noEmit + eslint + prettier --check
 yarn lint:format   # eslint --fix + prettier --write
 yarn new:plugin myPlugin
+yarn -s schema     # JSON schema of rnsquadjs.json on stdout, for the panel
 ```
 
-CI runs typecheck, lint, format and tests on every push and pull request. See
+The bridge is tested end to end in `src/test/panel-bridge/` against
+`mock-panel.ts`, an in-process panel on a Unix socket in a temp directory; no
+network or real panel is needed.
+
+`src/plugins/panel-bridge/protocol.ts` is generated by the panel and copied
+here unchanged; do not edit it by hand.
+
+CI installs from the lockfile, then runs typecheck, lint, format, schema
+export, build and tests on every push and pull request. See
 [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Site coins for in-game commands

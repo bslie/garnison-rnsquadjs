@@ -18,6 +18,7 @@ import type { PendingEvent } from './journal';
 import type {
   ServerInfoData,
   SnapshotPlayer,
+  SnapshotTeamsData,
   SquadUpdatedData,
 } from './protocol';
 
@@ -65,6 +66,15 @@ function serverInfoData(info: TServerInfo): ServerInfoData {
     public_queue: info.publicQueue,
     reserved_queue: info.reserveQueue,
     play_time_s: info.matchStartTime,
+  };
+}
+
+function teamsData(info: TServerInfo): SnapshotTeamsData {
+  return {
+    teams: [
+      { team_id: 1, faction: info.teamOne },
+      { team_id: 2, faction: info.teamTwo },
+    ],
   };
 }
 
@@ -117,9 +127,8 @@ function snapshotPlayer(player: TPlayer): SnapshotPlayer {
 
 /**
  * Keeps the last known players, squads, server info and admins, and turns
- * each change of them into events. The first observation of a kind is only
- * stored, because the keyframe already describes it; admins have no keyframe,
- * so their first list is emitted.
+ * their changes into events. The first player and squad observations form
+ * the baseline for the keyframe.
  *
  * Players and squads come from the core's 30 s polls (`UPDATED_PLAYERS`,
  * `UPDATED_SQUADS`). Server info is polled here, since the core reads it only
@@ -258,11 +267,25 @@ export function createSnapshots(options: SnapshotOptions): Snapshots {
   const onServerInfo = (info: TServerInfo) => {
     const previous = serverInfo;
     serverInfo = info;
-    if (!previous) return;
     const data = serverInfoData(info);
-    if (serverInfoKey(serverInfoData(previous)) === serverInfoKey(data)) return;
     const e = env();
-    flush([pending('SERVER_INFO_UPDATED', data, e.now, eventCtx(e, null))]);
+    const ctx = eventCtx(e, null);
+    const events: PendingEvent[] = [];
+    if (
+      !previous ||
+      serverInfoKey(serverInfoData(previous)) !== serverInfoKey(data)
+    ) {
+      events.push(pending('SERVER_INFO_UPDATED', data, e.now, ctx));
+    }
+    if (
+      !previous ||
+      previous.currentLayer !== info.currentLayer ||
+      previous.teamOne !== info.teamOne ||
+      previous.teamTwo !== info.teamTwo
+    ) {
+      events.push(pending('SNAPSHOT_TEAMS', teamsData(info), e.now, ctx));
+    }
+    flush(events);
   };
 
   const onAdmins = (admins: TAdmin) => {
@@ -288,7 +311,9 @@ export function createSnapshots(options: SnapshotOptions): Snapshots {
     ]);
     if (list) onPlayers(list);
     if (squadList) onSquads(squadList);
-    if (info) onServerInfo(info);
+    // The following keyframe carries both the server info and the teams.
+    // A timeout during the transition must not publish the previous map's info.
+    serverInfo = info;
   };
 
   const keyframe = () => {
@@ -327,12 +352,7 @@ export function createSnapshots(options: SnapshotOptions): Snapshots {
       events.push(
         pending(
           'SNAPSHOT_TEAMS',
-          {
-            teams: [
-              { team_id: 1, faction: serverInfo.teamOne },
-              { team_id: 2, faction: serverInfo.teamTwo },
-            ],
-          },
+          teamsData(serverInfo),
           e.now,
           eventCtx(e, null),
         ),

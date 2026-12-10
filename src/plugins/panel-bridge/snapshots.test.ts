@@ -184,7 +184,7 @@ describe('createSnapshots', () => {
   });
 
   it('emits server info changes from the 30 s poll, not play time', async () => {
-    const h = harness();
+    const h = harness({ serverInfo: serverInfo() });
     h.replies.set(EVENTS.SHOW_SERVER_INFO, serverInfo());
     await vi.advanceTimersByTimeAsync(THIRTY_SECONDS);
     expect(h.emitted).toEqual([]);
@@ -210,6 +210,52 @@ describe('createSnapshots', () => {
       next_layer: 'Narva_RAAS_v1',
       play_time_s: 180,
     });
+  });
+
+  it('updates teams when ShowServerInfo reports the new factions after the map keyframe', async () => {
+    const h = harness({ serverInfo: serverInfo() });
+    const currentLayer = 'Narva_RAAS_v1';
+    const transitional = serverInfo({ currentLayer });
+    h.replies.set(EVENTS.LIST_PLAYERS, []);
+    h.replies.set(EVENTS.LIST_SQUADS, []);
+    h.replies.set(EVENTS.SHOW_SERVER_INFO, transitional);
+    h.coreListener.emit(EVENTS.NEW_GAME, {});
+    await h.settle();
+    h.reset();
+
+    h.replies.set(EVENTS.SHOW_SERVER_INFO, {
+      ...transitional,
+      teamOne: 'BAF',
+      teamTwo: 'PLA',
+    });
+    await vi.advanceTimersByTimeAsync(THIRTY_SECONDS);
+    expect(h.types()).toEqual(['SNAPSHOT_TEAMS']);
+    expect(h.emitted[0].data).toEqual({
+      teams: [
+        { team_id: 1, faction: 'BAF' },
+        { team_id: 2, faction: 'PLA' },
+      ],
+    });
+
+    await vi.advanceTimersByTimeAsync(THIRTY_SECONDS);
+    expect(h.types()).toEqual(['SNAPSHOT_TEAMS']);
+  });
+
+  it('waits for a fresh server info reply after a map change timeout', async () => {
+    const h = harness({ serverInfo: serverInfo() });
+    h.replies.set(EVENTS.LIST_PLAYERS, []);
+    h.replies.set(EVENTS.LIST_SQUADS, []);
+    h.coreListener.emit(EVENTS.NEW_GAME, {});
+    await vi.advanceTimersByTimeAsync(UPDATERS_REJECT_TIMEOUT);
+    expect(h.types()).toEqual(['SNAPSHOT_PLAYERS', 'SNAPSHOT_SQUADS']);
+
+    h.reset();
+    h.replies.set(
+      EVENTS.SHOW_SERVER_INFO,
+      serverInfo({ currentLayer: 'Narva_RAAS_v1' }),
+    );
+    await vi.advanceTimersByTimeAsync(THIRTY_SECONDS);
+    expect(h.types()).toEqual(['SERVER_INFO_UPDATED', 'SNAPSHOT_TEAMS']);
   });
 
   it('emits the admin list only when it changes', () => {
